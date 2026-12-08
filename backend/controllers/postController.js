@@ -1,6 +1,7 @@
 // HTTP handlers for posts and post reactions.
 
-import * as postService from '../services/postService.js'
+import * as postService from '../services/postService.js';
+import * as reactionService from '../services/reactionService.js';
 
 /**
  * POST /api/posts
@@ -30,7 +31,12 @@ async function listPosts(req, res) {
  * 200 with the post (plus viewer's reactions if signed in), 404 if not found.
  */
 async function getPost(req, res) {
-  throw new Error('Not implemented');
+  // optionalAuth: req.user is only set when the viewer is signed in
+  const post = await postService.getPostById(req.params.postId, req.user?.id);
+  if (post === null) {
+    return res.status(404).json({ error: 'Post not found' });
+  }
+  res.status(200).json(post);
 }
 
 /**
@@ -39,7 +45,10 @@ async function getPost(req, res) {
  * 200 with the updated post.
  */
 async function updatePost(req, res) {
-  throw new Error('Not implemented');
+  const { caption, images, modules } = req.body ?? {};
+  // the service throws 404/403 if the post is missing or req.user isn't the author
+  const post = await postService.updatePost(req.params.postId, req.user.id, { caption, images, modules });
+  res.status(200).json(post);
 }
 
 /**
@@ -47,7 +56,9 @@ async function updatePost(req, res) {
  * Author only. 204.
  */
 async function deletePost(req, res) {
-  throw new Error('Not implemented');
+  // the service throws 404/403 if the post is missing or req.user isn't the author
+  await postService.deletePost(req.params.postId, req.user.id);
+  res.status(204).end();
 }
 
 /**
@@ -55,7 +66,9 @@ async function deletePost(req, res) {
  * :type is like | dislike | save. 204.
  */
 async function addReaction(req, res) {
-  throw new Error('Not implemented');
+  // the service rejects any :type other than like | dislike | save with 400
+  await reactionService.addPostReaction(req.user.id, req.params.postId, req.params.type);
+  res.status(204).end();
 }
 
 /**
@@ -63,7 +76,8 @@ async function addReaction(req, res) {
  * 204.
  */
 async function removeReaction(req, res) {
-  throw new Error('Not implemented');
+  await reactionService.removePostReaction(req.user.id, req.params.postId, req.params.type);
+  res.status(204).end();
 }
 
 export {

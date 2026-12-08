@@ -7,6 +7,10 @@
 
 import httpError from '../lib/httpError.js';
 
+// which counter column each reaction type maps to, per target
+const POST_REACTION_FIELDS = { like: 'likeCount', dislike: 'dislikeCount', save: 'saveCount' };
+const COMMENT_REACTION_FIELDS = { like: 'likeCount', dislike: 'dislikeCount' };
+
 /**
  * Adjusts one of a post's reaction counters by `delta` (+1 or -1).
  * - `type` is a ReactionType valid on posts: 'like' → likeCount,
@@ -15,7 +19,16 @@ import httpError from '../lib/httpError.js';
  * - Throw for 'follow' (follows have no cached count).
  */
 async function adjustPostReactionCount(tx, postId, type, delta) {
-  throw new Error('Not implemented');
+  // Object.hasOwn so a type like 'toString' can't match an inherited property
+  if (!Object.hasOwn(POST_REACTION_FIELDS, type)) {
+    throw httpError(400, `reaction type '${type}' has no post counter`);
+  }
+  // { increment } compiles to `SET col = col + delta`, so two concurrent
+  // reactions can't overwrite each other's update
+  await tx.post.update({
+    where: { id: postId },
+    data: { [POST_REACTION_FIELDS[type]]: { increment: delta } },
+  });
 }
 
 /**
@@ -24,14 +37,23 @@ async function adjustPostReactionCount(tx, postId, type, delta) {
  * - Throw for 'save' / 'follow' (not valid on comments).
  */
 async function adjustCommentReactionCount(tx, commentId, type, delta) {
-  throw new Error('Not implemented');
+  if (!Object.hasOwn(COMMENT_REACTION_FIELDS, type)) {
+    throw httpError(400, `reaction type '${type}' has no comment counter`);
+  }
+  await tx.comment.update({
+    where: { id: commentId },
+    data: { [COMMENT_REACTION_FIELDS[type]]: { increment: delta } },
+  });
 }
 
 /**
  * Adjusts a post's commentCount by `delta` (+1 or -1).
  */
 async function adjustPostCommentCount(tx, postId, delta) {
-  throw new Error('Not implemented');
+  await tx.post.update({
+    where: { id: postId },
+    data: { commentCount: { increment: delta } },
+  });
 }
 
 export {
