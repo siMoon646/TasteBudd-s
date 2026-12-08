@@ -6,6 +6,8 @@ How TasteBudd's is put together and the rules the code has to follow. For what e
 
 - [Request paths](#request-paths)
 - [Backend layout](#backend-layout)
+  - [API routes](#api-routes)
+  - [Service conventions](#service-conventions)
   - [Auth middleware](#auth-middleware)
   - [Error handling](#error-handling)
 - [Frontend layout](#frontend-layout)
@@ -34,15 +36,48 @@ Code in `backend/` is split by responsibility:
 
 | Folder | Responsibility |
 |---|---|
-| `lib/` | Shared setup. `lib/db.js` creates the single Prisma Client (through the `@prisma/adapter-pg` driver adapter and a `pg` connection pool on `DATABASE_URL`) and exports it. Services import this instance; nothing else calls `new PrismaClient()`, so the whole backend shares one pool. `lib/supabase.js` creates the single server-side Supabase client from `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` (it throws at startup if either is missing). It is only used to verify access tokens, so session storage and auto-refresh are off. `lib/httpError.js` default-exports `httpError(status, message)`, which builds an `Error` with `status` set; services throw it and `errorHandler` sends that status. |
+| `lib/` | Shared setup. `lib/db.js` creates the single Prisma Client (through the `@prisma/adapter-pg` driver adapter and a `pg` connection pool on `DATABASE_URL`) and exports it. Services import this instance; nothing else calls `new PrismaClient()`, so the whole backend shares one pool. `lib/supabase.js` creates the single server-side Supabase client from `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` (it throws at startup if either is missing). It is only used to verify access tokens, so session storage and auto-refresh are off. `lib/httpError.js` default-exports `httpError(status, message)`, which builds an `Error` with `status` set; services throw it and `errorHandler` sends that status. Cloudinary (the `cloudinary` package) configures itself from `CLOUDINARY_URL`; for now `server.js` only imports it and pings it at startup. |
 | `routes/` | Maps URLs + HTTP methods to controller functions and attaches middleware. `routes/index.js` combines the resource routers; `server.js` mounts it under `/api`. |
 | `controllers/` | HTTP only: reads params/body/`req.user`, calls a service, sends the response and status code. |
 | `services/` | Business rules and all Prisma access: validation, permission checks, transactions, counter updates. |
-| `middleware/` | Cross-cutting request handling: auth (`requireAuth` / `optionalAuth`), validation, 404 and error handling. |
+| `middleware/` | Cross-cutting request handling: auth (`requireAuth` / `optionalAuth`), validation, 404 and error handling. `validate(schema, source)` works with any schema that has Zod's `safeParse`, but no route uses it yet (Zod isn't installed); services do their own checks for now. |
 
-The backend runs as ES modules (`"type": "module"` in `backend/package.json`). Every file uses `import`/`export`, and relative imports include the file extension (`'../middleware/auth.js'`). Routers are default exports; controllers, services, and middleware use named exports. The middleware is implemented, and so are the user routes (`routes/userRoutes.js`: signup, profile read/update, follow/unfollow). In `routes/postRoutes.js`, create (`POST /api/posts`) and list (`GET /api/posts`) are implemented. The list uses cursor pagination: `?cursor=<last post id>&limit=<1-50>` returns `{ posts, nextCursor }`, newest first, with `nextCursor` null on the last page. The rest of the post routes, the comment and feed routes, and post/comment reactions are still stubs that throw `Not implemented`, and so is `moduleService` (so creating a post with modules fails for now). `server.js` also keeps a test route, `GET /api/users`, that lists every user.
+The backend runs as ES modules (`"type": "module"` in `backend/package.json`). Every file uses `import`/`export`, and relative imports include the file extension (`'../middleware/auth.js'`). Routers are default exports; controllers, services, and middleware use named exports. Every route below is implemented. `server.js` also keeps a test route, `GET /api/users`, that lists every user.
 
-`server.js` sets things up in this order: `express.json()` → the test route → `routes/index.js` under `/api` → `notFound` → `errorHandler`.
+`server.js` sets things up in this order: load `backend/.env` (`dotenv/config`, first, so `CLOUDINARY_URL` is set before Cloudinary reads it) → `express.json()` → the test route → `routes/index.js` under `/api` → `notFound` → `errorHandler` → Cloudinary ping → listen on port 3000.
+
+### API routes
+
+All under `/api`. **Auth:** *required* = `requireAuth` (401 without a valid token); *optional* = `optionalAuth` (signed-in viewers get extra fields).
+
+| Method & path | Auth | Service | Response |
+|---|---|---|---|
+| `POST /users` | required | `userService.createUser` | `201` user. Signup: creates the profile row for the token's user (`409` if it already exists) |
+| `GET /users/:userId` | — | `userService.getUserProfile` | `200` profile with follower/following counts, `404` |
+| `PATCH /users/:userId` | required | `userService.updateUserProfile` | `200` user; `403` unless it's your own profile |
+| `PUT` / `DELETE /users/:userId/follow` | required | `reactionService.followUser` / `unfollowUser` | `204`; `400` on self-follow, `404` if the target doesn't exist |
+| `POST /posts` | required | `postService.createPost` | `201` post with modules |
+| `GET /posts?userId=&cursor=&limit=` | optional | `postService.listPosts` | `200 { posts, nextCursor }`, newest first |
+| `GET /posts/:postId` | optional | `postService.getPostById` | `200` post with author, modules, `viewerReactions`; `404` |
+| `PATCH /posts/:postId` | required | `postService.updatePost` | `200` post; author only (`403`). Sending `modules` replaces them all |
+| `DELETE /posts/:postId` | required | `postService.deletePost` | `204`; author only. Modules, comments, and reactions cascade |
+| `PUT` / `DELETE /posts/:postId/reactions/:type` | required | `reactionService.addPostReaction` / `removePostReaction` | `204`; `:type` is `like`, `dislike`, or `save` |
+| `POST /posts/:postId/comments` | required | `commentService.createComment` | `201` comment with author; needs `text` or `image` |
+| `GET /posts/:postId/comments?cursor=&limit=` | — | `commentService.listCommentsByPost` | `200 { comments, nextCursor }`, oldest first; `404` if the post doesn't exist |
+| `DELETE /comments/:commentId` | required | `commentService.deleteComment` | `204`; author only |
+| `PUT` / `DELETE /comments/:commentId/reactions/:type` | required | `reactionService.addCommentReaction` / `removeCommentReaction` | `204`; `:type` is `like` or `dislike` |
+| `GET /feed?cursor=&limit=` | optional | `feedService.getDefaultFeed` | `200 { posts, nextCursor }`, ranked (see below) |
+
+### Service conventions
+
+- **Validation:** services check types and app-enforced rules themselves and throw `httpError(400, ...)`. Post rules: a non-blank `caption` or at least one entry in `images`, re-checked against the merged result on update. Module `data` is checked per `moduleType` in `moduleService.js` against the shapes in [DATA_DICTIONARY.md](DATA_DICTIONARY.md); unknown keys are dropped, and positions are either all given or all assigned from array order (1, 2, 3, ...). `location` is rejected until it's added to the `ModuleType` enum.
+- **Ownership checks happen inside the write's transaction** (`updatePost`, `deleteComment`), so a concurrent delete can't slip in between the check and the write.
+- **Reactions are idempotent.** `PUT` adds and `DELETE` removes; repeating either is a no-op, not a toggle. Adds use `createMany({ skipDuplicates: true })` (Postgres `ON CONFLICT DO NOTHING`), and the counter only moves when a row was actually inserted or deleted, so concurrent duplicate requests count once. Avoid catching `P2002` inside an interactive transaction: Postgres aborts the transaction on a unique violation. A user can currently hold both a like and a dislike on the same target (open question in `reactionService.js`).
+- **Counters** go through `counterService.js` (see [Data integrity rules](#data-integrity-rules)). Its helpers take the transaction client `tx` and use atomic `{ increment }` updates.
+- **Pagination:** lists use an id cursor and fetch `limit + 1` rows to know whether another page exists. `limit` is 1-50, default 20. `nextCursor` is `null` on the last page. Order ties break on `id`, so pages never skip or repeat.
+- **`viewerReactions`:** `GET /posts/:postId` and the feed add the signed-in viewer's own reactions on each post (e.g. `['like', 'save']`, `[]` when signed out) so the UI can highlight them.
+- **Feed ranking** (`feedService.js`): posts from the last 30 days (up to 500) are scored as `(likes + 2·comments + 3·saves − dislikes + 1) / (age in hours + 2)^1.5` (floored at 0), then sorted. The weights are starting guesses, kept as constants at the top of the file. The feed's `cursor` is an offset (how many posts the client already has), since scores change between requests; a post can occasionally repeat or be skipped across pages.
+- **Cloudinary cleanup isn't written yet:** deleting a post leaves its images in Cloudinary (TODO in `postService.deletePost`).
 
 ### Auth middleware
 
@@ -64,8 +99,9 @@ How it works:
 1. Known Prisma errors: `P2002` (unique constraint) → `409`, `P2003` (foreign key / `Restrict`) → `409`, `P2025` (record not found) → `404`.
 2. `err.status` / `err.statusCode`, set by a service via `httpError(status, message)` from `lib/httpError.js` (e.g. `400`, `404`) or by `express.json()` (`400` on malformed JSON).
 
-Services let these Prisma errors pass through by default and only catch one when it needs a different meaning. For example, `followUser` turns `P2003` into a `404` (target user doesn't exist) and treats `P2002` (already following) as success.
 3. Otherwise `500`.
+
+Services let these Prisma errors pass through by default and only catch one when it needs a different meaning. For example, `followUser` turns `P2003` into a `404` (target user doesn't exist) and treats `P2002` (already following) as success, and adding a reaction or comment turns `P2003` into a `404` (the post or comment doesn't exist).
 
 Responses are `{ error: message }`. Errors with status 500 or higher are logged. In production their message is replaced with `Internal server error`; outside production the stack trace is included.
 
