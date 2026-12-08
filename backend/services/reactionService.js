@@ -9,9 +9,57 @@
 // both a like and a dislike on the same target. If votes should be mutually
 // exclusive, adding one should also remove the other in the same transaction.
 
-import { Prisma } from "@prisma/client";
 import prisma from "../lib/db.js";
 import httpError from "../lib/httpError.js";
+import { adjustPostReactionCount, adjustCommentReactionCount } from "./counterService.js";
+
+const POST_REACTION_TYPES = ['like', 'dislike', 'save'];
+const COMMENT_REACTION_TYPES = ['like', 'dislike'];
+
+function requireType(type, allowed, target) {
+  if (!allowed.includes(type)) {
+    throw httpError(400, `reaction type must be one of ${allowed.join(', ')} on a ${target}`);
+  }
+}
+
+/**
+ * Adds one reaction row and bumps its counter, in one transaction.
+ * `target` is { postId } or { commentId }; `adjust` is the matching counter helper.
+ * createMany + skipDuplicates becomes INSERT ... ON CONFLICT DO NOTHING, so an
+ * existing reaction gives count 0 instead of a P2002 error. (A unique-violation
+ * error inside a Postgres transaction would abort the whole transaction.)
+ */
+async function addReaction(userId, type, target, targetId, adjust, notFoundMessage) {
+  try {
+    await prisma.$transaction(async (tx) => {
+      const { count } = await tx.reaction.createMany({
+        data: [{ userId, type, ...target }],
+        skipDuplicates: true,
+      });
+      if (count > 0) {
+        await adjust(tx, targetId, type, +1);
+      }
+    });
+  } catch (err) {
+    // P2003: foreign key failed, so the post/comment doesn't exist
+    if (err.code === 'P2003') {
+      throw httpError(404, notFoundMessage);
+    }
+    throw err;
+  }
+}
+
+/** Deletes one reaction row and, if one was deleted, lowers its counter. */
+async function removeReaction(userId, type, target, targetId, adjust) {
+  await prisma.$transaction(async (tx) => {
+    const { count } = await tx.reaction.deleteMany({
+      where: { userId, type, ...target },
+    });
+    if (count > 0) {
+      await adjust(tx, targetId, type, -1);
+    }
+  });
+}
 
 /**
  * Adds a like/dislike/save to a post.
@@ -21,7 +69,8 @@ import httpError from "../lib/httpError.js";
  *   Skip the increment if the row already existed.
  */
 async function addPostReaction(userId, postId, type) {
-  throw new Error('Not implemented');
+  requireType(type, POST_REACTION_TYPES, 'post');
+  await addReaction(userId, type, { postId }, postId, adjustPostReactionCount, 'Post not found');
 }
 
 /**
@@ -30,7 +79,9 @@ async function addPostReaction(userId, postId, type) {
  * adjustPostReactionCount(tx, postId, type, -1).
  */
 async function removePostReaction(userId, postId, type) {
-  throw new Error('Not implemented');
+  requireType(type, POST_REACTION_TYPES, 'post');
+  // idempotent: removing a reaction that isn't there (or from a missing post) is a no-op
+  await removeReaction(userId, type, { postId }, postId, adjustPostReactionCount);
 }
 
 /**
@@ -38,14 +89,16 @@ async function removePostReaction(userId, postId, type) {
  * commentId and adjustCommentReactionCount. Reject 'save' and 'follow'.
  */
 async function addCommentReaction(userId, commentId, type) {
-  throw new Error('Not implemented');
+  requireType(type, COMMENT_REACTION_TYPES, 'comment');
+  await addReaction(userId, type, { commentId }, commentId, adjustCommentReactionCount, 'Comment not found');
 }
 
 /**
  * Removes a like/dislike from a comment. Same pattern as removePostReaction.
  */
 async function removeCommentReaction(userId, commentId, type) {
-  throw new Error('Not implemented');
+  requireType(type, COMMENT_REACTION_TYPES, 'comment');
+  await removeReaction(userId, type, { commentId }, commentId, adjustCommentReactionCount);
 }
 
 /**

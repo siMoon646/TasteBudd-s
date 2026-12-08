@@ -1,11 +1,16 @@
 // HTTP handlers for comments and comment reactions.
 
+import * as commentService from '../services/commentService.js';
+import * as reactionService from '../services/reactionService.js';
+
 /**
  * POST /api/posts/:postId/comments
  * Body: { text?, image? }. 201 with the created comment.
  */
 async function createComment(req, res) {
-  throw new Error('Not implemented');
+  const { text, image } = req.body ?? {};
+  const comment = await commentService.createComment(req.params.postId, req.user.id, { text, image });
+  res.status(201).json(comment);
 }
 
 /**
@@ -13,7 +18,10 @@ async function createComment(req, res) {
  * Query: { cursor?, limit? }. 200 with { comments, nextCursor }.
  */
 async function listComments(req, res) {
-  throw new Error('Not implemented');
+  const { cursor } = req.query ?? {};
+  const limit = req.query.limit !== undefined ? Number(req.query.limit) : undefined;
+  const result = await commentService.listCommentsByPost(req.params.postId, { cursor, limit });
+  res.status(200).json(result);
 }
 
 /**
@@ -21,7 +29,9 @@ async function listComments(req, res) {
  * Comment author only. 204.
  */
 async function deleteComment(req, res) {
-  throw new Error('Not implemented');
+  // the service throws 404/403 if the comment is missing or req.user isn't the author
+  await commentService.deleteComment(req.params.commentId, req.user.id);
+  res.status(204).end();
 }
 
 /**
@@ -29,7 +39,9 @@ async function deleteComment(req, res) {
  * :type is like | dislike. 204.
  */
 async function addReaction(req, res) {
-  throw new Error('Not implemented');
+  // the service rejects any :type other than like | dislike with 400
+  await reactionService.addCommentReaction(req.user.id, req.params.commentId, req.params.type);
+  res.status(204).end();
 }
 
 /**
@@ -37,7 +49,8 @@ async function addReaction(req, res) {
  * 204.
  */
 async function removeReaction(req, res) {
-  throw new Error('Not implemented');
+  await reactionService.removeCommentReaction(req.user.id, req.params.commentId, req.params.type);
+  res.status(204).end();
 }
 
 export {
