@@ -51,7 +51,23 @@ async function createPost(userId, { caption, images, modules }) {
  * (like/dislike/save) so the UI can highlight them.
  */
 async function getPostById(postId, viewerId) {
-  throw new Error('Not implemented');
+  const post = await prisma.post.findUnique({
+    where: { id: postId },
+    include: {
+      ...postPreviewInclude,
+      modules: { orderBy: { position: 'asc' } },
+      // only the viewer's own reactions; skipped entirely for anonymous viewers
+      reactions: viewerId ? { where: { userId: viewerId }, select: { type: true } } : false,
+    },
+  });
+  if (post === null) {
+    return null;
+  }
+
+  // flatten [{ type: 'like' }, ...] into ['like', ...]; anonymous viewers get []
+  // so the response always has the same shape
+  const { reactions, ...rest } = post;
+  return { ...rest, viewerReactions: reactions ? reactions.map(r => r.type) : [] };
 }
 
 /**
@@ -119,7 +135,63 @@ async function listPosts({ userId, cursor, limit = 20 }) {
  * Returns the updated post with modules.
  */
 async function updatePost(postId, userId, { caption, images, modules }) {
-  throw new Error('Not implemented');
+  // same type checks as createPost; undefined means "leave this field alone"
+  if (caption !== undefined && typeof caption !== 'string') {
+    throw httpError(400, 'caption must be a string');
+  }
+  if (images !== undefined && (!Array.isArray(images) || !images.every(item => typeof item === 'string'))) {
+    throw httpError(400, 'images must be an array of strings');
+  }
+  if (modules !== undefined && !Array.isArray(modules)) {
+    throw httpError(400, 'modules must be an array');
+  }
+  // validate modules before opening the transaction, so a bad payload never
+  // touches the DB
+  const preparedModules = modules !== undefined ? moduleService.prepareModules(modules) : undefined;
+
+  // the ownership check, the module swap, and the post update all happen in one
+  // transaction, so a concurrent delete or edit can't slip in between them
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.post.findUnique({
+      where: { id: postId },
+      select: { userId: true, caption: true, images: true },
+    });
+    if (existing === null) {
+      throw httpError(404, 'Post not found');
+    }
+    if (existing.userId !== userId) {
+      throw httpError(403, 'Only the author can edit this post');
+    }
+
+    // re-check the caption-or-images rule against what the post will look like
+    // after the update, not just against the fields that were sent
+    const nextCaption = caption !== undefined ? caption : existing.caption;
+    const nextImages = images !== undefined ? images : existing.images;
+    if (!nextCaption.trim() && !nextImages.length) {
+      throw httpError(400, 'post needs a caption or at least one image');
+    }
+
+    // replace all modules rather than diffing old against new
+    if (preparedModules !== undefined) {
+      await tx.postModule.deleteMany({ where: { postId } });
+      await tx.postModule.createMany({
+        data: preparedModules.map(module => ({ ...module, postId })),
+      });
+    }
+
+    return tx.post.update({
+      where: { id: postId },
+      data: {
+        // a blank caption is stored as '' (the column default), like createPost
+        caption: caption === undefined ? undefined : (caption.trim() ? caption : ''),
+        images,
+      },
+      include: {
+        ...postPreviewInclude,
+        modules: { orderBy: { position: 'asc' } },
+      },
+    });
+  });
 }
 
 /**
@@ -130,7 +202,25 @@ async function updatePost(postId, userId, { caption, images, modules }) {
  * - Images in Cloudinary should be cleaned up after the delete commits.
  */
 async function deletePost(postId, userId) {
-  throw new Error('Not implemented');
+  const post = await prisma.post.findUnique({
+    where: { id: postId },
+    select: { userId: true },
+  });
+  if (post === null) {
+    throw httpError(404, 'Post not found');
+  }
+  if (post.userId !== userId) {
+    throw httpError(403, 'Only the author can delete this post');
+  }
+
+  // modules, comments, and every reaction on the post or its comments cascade
+  // with it. If the post was already deleted since the check above, Prisma
+  // throws P2025, which errorHandler turns into a 404.
+  await prisma.post.delete({ where: { id: postId } });
+
+  // TODO: delete the post's images (post.images and body_image modules) from
+  // Cloudinary once a Cloudinary client exists in lib/. Select them in the
+  // findUnique above, and do the cleanup here, after the delete has committed.
 }
 
 export { createPost, getPostById, listPosts, updatePost, deletePost };

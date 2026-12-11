@@ -24,18 +24,18 @@ Organized by stage: [MVP](#mvp) → [Post-MVP](#post-mvp) → [MDP](#mdp--polish
   - [ ] Video module UI
   - [ ] Timer module UI
   - [ ] Body image module UI
-- [ ] Backend
-  - [ ] Text module (schema + API)
-  - [ ] Checklist module (schema + API)
-  - [ ] Numbered list module (schema + API)
-  - [ ] Video module (schema + API)
-  - [ ] Timer module (schema + API)
-  - [ ] Body image module (`body_image` — schema + API)
+- [x] Backend — `data` for each type is validated in `backend/services/moduleService.js` (extra keys are dropped) and saved through post create/update. Tested against Supabase
+  - [x] Text module (schema + API)
+  - [x] Checklist module (schema + API)
+  - [x] Numbered list module (schema + API)
+  - [x] Video module (schema + API) — `video_id` must look like a YouTube id (11 characters)
+  - [x] Timer module (schema + API)
+  - [x] Body image module (`body_image` — schema + API) — `url` must be https
 
 ### Feed
-- [ ] Default feed
-  - [ ] Engagement-weighted scoring (likes / comments / saves / follows-from-post)
-  - [ ] Feed endpoint + pagination
+- [x] Default feed — `GET /api/feed?cursor=&limit=` (`backend/services/feedService.js`). Tested against Supabase: ranking, paging, 30-day window, `viewerReactions`
+  - [x] Engagement-weighted scoring (likes / comments / saves / follows-from-post) — likes ×1, comments ×2, saves ×3, dislikes ×−1, divided by (age in hours + 2)^1.5; only posts from the last 30 days are ranked. Weights are starting guesses. Follows-from-post aren't counted: the schema doesn't record which post led to a follow
+  - [x] Feed endpoint + pagination — offset cursor (`cursor` = how many posts the client already has), so a post can occasionally repeat or be skipped as scores change between pages
 
 ### Accounts & Auth
 - [x] Decide auth provider — Supabase Auth
@@ -63,34 +63,34 @@ Organized by stage: [MVP](#mvp) → [Post-MVP](#post-mvp) → [MDP](#mdp--polish
 - [x] Node.js + Express backend skeleton
 
 ### Core API — Users, Posts, Comments, Reactions
-_(tracks backend functionality against the models already defined in `backend/prisma/schema.prisma`; routes are wired up in `backend/routes` and mounted under `/api` by `server.js`, and the middleware (auth, errors) works. The user routes and follows are implemented, and so are post create and list; the rest of posts, comments, and post/comment reactions are still stubs)_
+_(tracks backend functionality against the models already defined in `backend/prisma/schema.prisma`; routes are wired up in `backend/routes` and mounted under `/api` by `server.js`, and the middleware (auth, errors) works. All of the routes below are implemented. Post, comment, and reaction service logic was tested against Supabase on 2026-12-08; requests that need a real access token haven't been tested over HTTP yet)_
 - [x] User
   - [x] Create — `POST /api/users` (backend done; the frontend signup flow is tracked under Accounts & Auth above)
   - [x] Read profile — `GET /api/users/:userId` (public; includes follower/following counts). Tested: 200 and 404
   - [x] Update profile (`username`, `description`) — `PATCH /api/users/:userId` (403 unless it's your own profile). Not tested end to end yet: needs a real Supabase access token
-- [ ] Post
-  - [ ] Create (caption/images + attached `PostModule[]`) — `POST /api/posts` works for caption/images (400 if both are empty or the wrong type). Modules wait on `moduleService.prepareModules`. Not tested yet
-  - [ ] Read (single post + list/feed queries)
-    - [x] List — `GET /api/posts?userId=&cursor=&limit=` (newest first, cursor pagination, includes author `id`/`username`; `limit` 1-50, default 20). Not tested yet
-    - [ ] Single post — `GET /api/posts/:postId`
-  - [ ] Update (caption/images/modules)
-  - [ ] Delete (relies on schema-level `onDelete: Cascade` for modules/comments/reactions)
-- [ ] Comment
-  - [ ] Create (+ increment `Post.commentCount` in the same transaction)
-  - [ ] Read (by post)
-  - [ ] Delete (+ decrement `Post.commentCount` in the same transaction)
-- [ ] Reaction
-  - [ ] Create — like/dislike/save on a post or comment (+ increment matching counter transactionally)
+- [x] Post
+  - [x] Create (caption/images + attached `PostModule[]`) — `POST /api/posts` (400 if caption and images are both empty or the wrong type, or if a module is invalid). Service logic tested against Supabase; not tested over HTTP with a real access token yet
+  - [x] Read (single post + list/feed queries)
+    - [x] List — `GET /api/posts?userId=&cursor=&limit=` (newest first, cursor pagination, includes author `id`/`username`; `limit` 1-50, default 20). Tested: 200 over HTTP
+    - [x] Single post — `GET /api/posts/:postId` (404 if missing; includes the signed-in viewer's reactions as `viewerReactions`). Tested: 200 and 404 over HTTP
+  - [x] Update (caption/images/modules) — `PATCH /api/posts/:postId` (author only; sending `modules` replaces them all). Service logic tested against Supabase; not tested over HTTP with a real access token yet
+  - [x] Delete (relies on schema-level `onDelete: Cascade` for modules/comments/reactions) — `DELETE /api/posts/:postId` (author only). Service logic tested against Supabase; not tested over HTTP with a real access token yet. Doesn't delete the post's Cloudinary images yet: the `cloudinary` SDK is installed and configured in `server.js`, but the cleanup isn't written (TODO in `postService.deletePost`)
+- [x] Comment
+  - [x] Create (+ increment `Post.commentCount` in the same transaction) — `POST /api/posts/:postId/comments`. Service logic tested against Supabase; not tested over HTTP with a real access token yet
+  - [x] Read (by post) — `GET /api/posts/:postId/comments?cursor=&limit=` (oldest first, cursor pagination). Tested against Supabase, and 404 over HTTP
+  - [x] Delete (+ decrement `Post.commentCount` in the same transaction) — `DELETE /api/comments/:commentId` (author only). Service logic tested against Supabase; not tested over HTTP with a real access token yet
+- [x] Reaction
+  - [x] Create — like/dislike/save on a post or comment (+ increment matching counter transactionally) — `PUT /api/posts/:postId/reactions/:type` and `PUT /api/comments/:commentId/reactions/:type` (idempotent; `save` isn't allowed on comments). Service logic tested against Supabase; not tested over HTTP with a real access token yet, including concurrent duplicate likes. A user can still like and dislike the same target (open question in `reactionService.js`)
   - [x] Follow / unfollow a user — `PUT` / `DELETE /api/users/:userId/follow` (idempotent; 400 on self-follow, 404 if the target doesn't exist; no counter). Not tested end to end yet: needs a real access token
-  - [ ] Delete like/dislike/save (+ decrement matching counter transactionally) — add/remove are idempotent `PUT`/`DELETE`, not a toggle
-- [ ] Cross-cutting
+  - [x] Delete like/dislike/save (+ decrement matching counter transactionally) — add/remove are idempotent `PUT`/`DELETE`, not a toggle. Service logic tested against Supabase; not tested over HTTP with a real access token yet
+- [x] Cross-cutting
   - [x] Convert the stubs from CommonJS (`require`/`module.exports`) to ES modules (the backend is now `"type": "module"`), then mount `routes/index.js` under `/api` in `server.js`
   - [x] Add `express.json()` to `server.js`, before the `/api` routes (POST/PATCH handlers can't read a request body without it)
   - [x] Implement `notFound` and `errorHandler`
   - [x] Mount `notFound` and `errorHandler` in `server.js`, after the `/api` routes (`notFound` first, `errorHandler` last)
   - [x] Implement `requireAuth` and `optionalAuth` (see Accounts & Auth above)
   - [x] Shared `httpError(status, message)` helper in `backend/lib/httpError.js`, imported by every service
-  - [ ] Shared counter-sync helper functions (take a Prisma `tx` client so they compose into larger transactions)
+  - [x] Shared counter-sync helper functions (take a Prisma `tx` client so they compose into larger transactions) — `backend/services/counterService.js`
 
 ---
 
