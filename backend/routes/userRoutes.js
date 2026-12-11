@@ -1,11 +1,11 @@
 import express from 'express';
-import { requireAuth } from '../middleware/auth.js';
+import { requireAuth, optionalAuth } from '../middleware/auth.js';
 import * as users from '../controllers/userController.js';
 
 const router = express.Router();
 
 router.post('/', requireAuth, users.createUser);
-router.get('/:userId', users.getUserProfile);
+router.get('/:userId', optionalAuth, users.getUserProfile);
 router.patch('/:userId', requireAuth, users.updateUserProfile);
 
 router.put('/:userId/follow', requireAuth, users.followUser);

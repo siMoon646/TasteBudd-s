@@ -81,7 +81,25 @@ async function getDefaultFeed({ cursor, limit = 20, viewerId }) {
     }
   }
 
-  const posts = page.map(post => ({ ...post, viewerReactions: reactionsByPost.get(post.id) ?? [] }));
+  // blocks for the page only (not every candidate), so cards can show what's
+  // in a post ("9 ingredients", "12 min")
+  const modulesByPost = new Map();
+  if (page.length > 0) {
+    const modules = await prisma.postModule.findMany({
+      where: { postId: { in: page.map(p => p.id) } },
+      select: { postId: true, moduleType: true, data: true, position: true },
+      orderBy: { position: 'asc' },
+    });
+    for (const { postId, ...module } of modules) {
+      modulesByPost.set(postId, [...(modulesByPost.get(postId) ?? []), module]);
+    }
+  }
+
+  const posts = page.map(post => ({
+    ...post,
+    modules: modulesByPost.get(post.id) ?? [],
+    viewerReactions: reactionsByPost.get(post.id) ?? [],
+  }));
   return { posts, nextCursor };
 }
 

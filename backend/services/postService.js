@@ -75,9 +75,10 @@ async function getPostById(postId, viewerId) {
  * - Filter by `userId` when given (a profile's posts).
  * - `cursor` is the id of the last post from the previous page; fetch
  *   `limit + 1` rows to know whether there's a next page.
+ * - If `viewerId` is given, each post gets `viewerReactions`, like getPostById.
  * Returns `{ posts, nextCursor }` (`nextCursor` null on the last page).
  */
-async function listPosts({ userId, cursor, limit = 20 }) {
+async function listPosts({ userId, cursor, limit = 20, viewerId }) {
   // query params come from the URL, so reject anything that isn't the expected
   // type (e.g. ?userId=a&userId=b arrives as an array)
   if (userId !== undefined && typeof userId !== 'string') {
@@ -96,8 +97,14 @@ async function listPosts({ userId, cursor, limit = 20 }) {
     // a profile page passes userId; the feed leaves it out to get everyone's posts
     where: { userId: userId ? userId : undefined },
 
-    // author info for the feed card; only the fields the UI needs
-    include: { user: { select: { id: true, username: true } } },
+    // author info for the feed card; only the fields the UI needs, plus the
+    // viewer's own reactions so the client knows what they've liked/saved
+    include: {
+      user: { select: { id: true, username: true } },
+      reactions: viewerId ? { where: { userId: viewerId }, select: { type: true } } : false,
+      // blocks, so cards can show what's in a post ("9 ingredients", "12 min")
+      modules: { select: { moduleType: true, data: true, position: true }, orderBy: { position: 'asc' } },
+    },
 
     // id breaks ties between posts with the same createdAt, so the order
     // never changes between requests and the cursor can't skip or repeat posts
@@ -119,9 +126,14 @@ async function listPosts({ userId, cursor, limit = 20 }) {
   // getting the extra row back means at least one more post exists after this page
   const hasMore = rows.length > limit;
   // drop the extra row; it will be the first post of the next page
-  const posts = hasMore ? rows.slice(0, limit) : rows;
+  const page = hasMore ? rows.slice(0, limit) : rows;
   // the client sends this back as `cursor` for the next page; null means last page
-  const nextCursor = hasMore ? posts[posts.length - 1].id : null;
+  const nextCursor = hasMore ? page[page.length - 1].id : null;
+  // flatten [{ type: 'like' }, ...] into ['like', ...]; same shape as getPostById
+  const posts = page.map(({ reactions, ...post }) => ({
+    ...post,
+    viewerReactions: reactions ? reactions.map(r => r.type) : [],
+  }));
   return { posts, nextCursor };
 }
 

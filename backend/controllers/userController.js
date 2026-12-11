@@ -26,11 +26,13 @@ async function createUser(req, res) {
 
 /**
  * GET /api/users/:userId
- * 200 with the public profile, 404 if not found.
+ * 200 with the public profile (plus `viewerFollows` for a signed-in viewer),
+ * 404 if not found.
  */
 async function getUserProfile(req, res) {
   const userId = req.params.userId;
-  const profile = await userService.getUserProfile(userId);
+  // optionalAuth: req.user is only set when the viewer is signed in
+  const profile = await userService.getUserProfile(userId, req.user?.id);
   if (profile === null) {
     return res.status(404).json({error: 'Profile doesn\'t exist'});
   }

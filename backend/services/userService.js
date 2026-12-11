@@ -35,8 +35,10 @@ async function createUser({ id, username, description }) {
  * Include: id, username, description, createdAt, and follower/following
  * counts (count Reaction rows with type 'follow' on targetUserId / userId,
  * since follows have no cached counter).
+ * `viewerFollows` is true when `viewerId` follows this user; anonymous
+ * viewers (and the user viewing their own profile) get false.
  */
-async function getUserProfile(userId) {
+async function getUserProfile(userId, viewerId) {
   // userId is invalid:
   if (typeof userId !== 'string' || !userId.trim()){
     // the controller will check for 'falsey' (null) value and send a 404
@@ -63,8 +65,32 @@ async function getUserProfile(userId) {
     where: { type: 'follow', userId: userId },
   });
 
+  // Whether the signed-in viewer already follows this user, so the profile
+  // page can show "Following" instead of "Follow"
+  const viewerFollows = viewerId
+    ? (await prisma.reaction.count({
+        where: { type: 'follow', userId: viewerId, targetUserId: userId },
+      })) > 0
+    : false;
+
+  // Totals across all of the user's posts, for the profile's stats sentence.
+  // Read from the cached per-post counters, so one aggregate query covers it.
+  const totals = await prisma.post.aggregate({
+    where: { userId },
+    _count: { _all: true },
+    _sum: { likeCount: true, saveCount: true },
+  });
+
   // copies the user object from the earlier prisma query into the return object:
-  return { ...user, followerCount, followingCount };
+  return {
+    ...user,
+    followerCount,
+    followingCount,
+    viewerFollows,
+    postCount: totals._count._all,
+    likesReceived: totals._sum.likeCount ?? 0,
+    savesReceived: totals._sum.saveCount ?? 0,
+  };
   // return statement equivalent to: 
   /*
         return {

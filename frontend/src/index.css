@@ -1,1 +1,52 @@
 @import "tailwindcss";
+
+/* TasteBudd's palette and type, from the profile mockup */
+@theme {
+  --color-tomato: #E65F5C;
+  --color-cream: #F5F7DC;
+  --color-crust: #E9E6BE;
+  --color-basil: #2F6B4F;
+  --color-basil-dark: #245840;
+  --color-ink: #2A100E;
+  /* error text only: plain tomato is too light to read as text on cream */
+  --color-tomato-deep: #B23B38;
+
+  --font-display: "Shrikhand", Georgia, serif;
+  --font-sans: "Rethink Sans", system-ui, sans-serif;
+}
+
+:root { color-scheme: light; }
+
+/*
+  Scale the whole UI with the window, laid out as if the window were 1600px
+  wide: 1vw is 25.6px on a 2560px screen (160%) and 16px at 1600px (100%).
+  Everything is sized in rem, so it all scales together.
+  - Browser zoom up to that point changes nothing: zooming narrows the
+    window the page sees, which shrinks 1vw by the same amount.
+  - The 1rem floor keeps the browser's own text size as the minimum, so
+    zooming past it (or a larger default font) still enlarges everything.
+*/
+html { font-size: max(1rem, 1vw); }
+
+/* The cream sheet rises over the tomato band once, on page load */
+@keyframes sheet-rise {
+  from { transform: translateY(3rem); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+.sheet-rise { animation: sheet-rise 600ms cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+
+/* Landing hero: the example post's blocks stack in one after another, once */
+@keyframes block-in {
+  from { opacity: 0; translate: 0 14px; }
+  to   { opacity: 1; translate: 0 0; }
+}
+.landing-stack > * { animation: block-in 420ms cubic-bezier(.2,.8,.3,1) both; }
+.landing-stack > :nth-child(2) { animation-delay: 120ms; }
+.landing-stack > :nth-child(3) { animation-delay: 220ms; }
+.landing-stack > :nth-child(4) { animation-delay: 360ms; }
+.landing-stack > :nth-child(5) { animation-delay: 500ms; }
+.landing-stack > :nth-child(6) { animation-delay: 640ms; }
+
+@media (prefers-reduced-motion: reduce) {
+  .sheet-rise, .landing-stack > * { animation: none; }
+}

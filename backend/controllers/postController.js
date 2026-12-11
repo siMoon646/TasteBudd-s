@@ -17,12 +17,14 @@ async function createPost(req, res) {
 /**
  * GET /api/posts
  * Query: { userId?, cursor?, limit? }.
- * 200 with { posts, nextCursor }.
+ * 200 with { posts, nextCursor }; each post has the signed-in viewer's
+ * reactions as `viewerReactions` ([] for anonymous viewers).
  */
 async function listPosts(req, res) {
   const { userId, cursor } = req.query ?? {};
   const limit = req.query.limit !== undefined ? Number(req.query.limit) : undefined;
-  const result = await postService.listPosts({ userId, cursor, limit });
+  // optionalAuth: req.user is only set when the viewer is signed in
+  const result = await postService.listPosts({ userId, cursor, limit, viewerId: req.user?.id });
   res.status(200).json(result);
 }
 
